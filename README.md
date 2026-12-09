@@ -151,27 +151,24 @@ felt, rough dates, "what was that thing where…", and what was decided. 70 of t
 **no right answer**: 40 on unrelated topics, and 30 near-misses in areas the person often
 discusses but about things they never asked.
 
-**How to cut the chats** (11 methods tried, vector search only, 300 answerable questions):
+**How to cut the chats** (11 methods tried on 300 answerable questions). "Search only" is
+plain vector search. "+ reranker" is what chatvault does by default:
 
-| Cut | Right chat 1st | In top 5 |
-|---|---|---|
-| Fixed 512 tokens | 90% | 97% |
-| One exchange per piece *(default)* | 87% | 97% |
-| Exchange with title header | 87% | 97% |
-| Messages split by 3-hour gaps | 88% | 97% |
-| Whole chat as one piece | 84% | 92% |
-| Only your messages | 73% | 93% |
-
-The top methods tie. They separate on the no-answer test below.
-
-**Adding the reranker** (top 10 chats × 3 pieces each):
-
-| | Right chat 1st | In top 5 | "Felt like…" questions, top 5 |
+| Cut | Right chat 1st, search only | Right chat 1st, + reranker | In top 5, + reranker |
 |---|---|---|---|
-| Vector search only | 87% | 97% | 85% |
-| **+ reranker** *(default)* | **93%** | **97%** | **87%** |
+| Exchange with title header | 87% | **94%** | 98% |
+| One exchange per piece *(default)* | 87% | 93% | 97% |
+| Fixed 512 tokens | 90% | 93% | 98% |
+| Messages split by 3-hour gaps | 88% | not tested | n/a |
+| Whole chat as one piece | 84% | not tested | n/a |
+| Only your messages | 73% | not tested | n/a |
 
-It adds about 0.6 s per search (median) and costs a fraction of a cent.
+The top four are a statistical tie. Compared question by question, they differ on only 2–3
+questions out of 300. Two methods clearly lose: whole chats blur topics together, and your
+messages alone throw away half the meaning. The default is "one exchange per piece" because it
+turns away near-miss questions best (see below). On an earlier, more specific set of 70
+questions, the title-header version led with 96%. Titles help most when the question shares
+words with them.
 
 **Saying "nothing found".** Each cut-off was tuned on half the questions and checked on the
 other half, repeated over 200 random splits:
