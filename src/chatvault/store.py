@@ -32,7 +32,7 @@ def connect_db(uri: str | None = None, db_name: str | None = None, *, read_only:
     # searches prefer a read-only user when one is configured
     uri = uri or (read_only and os.environ.get("MONGODB_SEARCH_URI")) or os.environ.get("MONGODB_URI")
     if not uri:
-        raise RuntimeError("MONGODB_URI is not set (put it in .env)")
+        raise RuntimeError("MONGODB_URI is not set: run `chatvault init` (or put it in .env)")
     client = MongoClient(uri, appname="chatvault")
     return client[db_name or os.environ.get("MONGODB_DB", DEFAULT_DB)]
 

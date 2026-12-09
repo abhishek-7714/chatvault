@@ -35,40 +35,76 @@ chatvault says so** and doesn't hand you ten unrelated chats.
 - **Re-runs are free.** Each chat gets a fingerprint, so only new or changed chats are sent again.
 - **Measured, not guessed.** Every default below comes from a benchmark (see [Results](#results)).
 
+## Use cases
+
+**1. Find that thing you already figured out.** You solved a tricky bug, compared two job
+offers, or worked out a recipe substitution months ago, in a chat you can't find. Describe it the
+way you remember it: `chatvault search "the docker thing where the port was already taken"`.
+
+**2. Give your AI assistant a long-term memory.** `chatvault search "..." --json` returns the
+best-matching pieces of your past chats as JSON, or `[]` when there's nothing relevant. Feed that
+into a prompt, an agent tool, or an MCP server, and your assistant can say "last time you decided
+X" instead of starting from zero. Because chatvault says "nothing found" when nothing fits, it
+won't stuff unrelated chats into your AI's context.
+
+**3. One history across ChatGPT and Claude.** Switched assistants, or use both? Search both at
+once (or one with `--source`), so moving to a new tool doesn't mean losing everything you
+worked out in the old one.
+
+**4. Look back at a project or a year.** Pull up everything you discussed about a project, a
+course, or a job hunt, for a write-up, a performance review, a portfolio, or just to see how
+your thinking changed. Searches like `"around exam season, the study schedule"` work because
+chatvault matches meaning and rough dates, not exact words.
+
 ## Quickstart
 
-You need Python 3.11+, [uv](https://docs.astral.sh/uv/), and a free
-[MongoDB Atlas](https://www.mongodb.com/atlas) account.
+You need [uv](https://docs.astral.sh/uv/) (one command to install: see its site) and a free
+[MongoDB Atlas](https://www.mongodb.com/atlas) account. Setup takes about 10 minutes.
+
+**1. Install chatvault** (works from any folder afterwards):
 
 ```bash
-git clone https://github.com/abhishek-7714/chatvault && cd chatvault
-uv sync
-cp .env.example .env        # then fill in the two keys (steps 2 and 3 below)
+uv tool install git+https://github.com/abhishek-7714/chatvault
 ```
 
-1. **Export your chats.**
-   - ChatGPT: Settings → Data controls → Export data. You'll get a `.zip` by email.
-   - Claude: Settings → Privacy → Export data. You'll get one zip, or several
-     `conversations-*.zip` parts.
-2. **Create a database.** In Atlas, create a free M0 cluster and a database user with
-   `readWrite` on the `chatvault` database only. Add *your* IP to the access list (not
-   `0.0.0.0/0`). Put the connection string in `MONGODB_URI`.
-3. **Get an embedding key.** In Atlas: AI Model APIs → Model API Keys → create one. Put it in
-   `VOYAGE_API_KEY`.
-4. **Check what would be sent (no API calls yet):**
-   ```bash
-   uv run chatvault ingest ~/Downloads/chatgpt-export.zip ~/Downloads/claude-export/ --dry-run
-   ```
-5. **Ingest and search:**
-   ```bash
-   uv run chatvault ingest ~/Downloads/chatgpt-export.zip ~/Downloads/claude-export/
-   uv run chatvault search "that recipe i adapted for the air fryer"
-   ```
+**2. Export your chats.**
+- ChatGPT: Settings → Data controls → Export data. You'll get a `.zip` by email.
+- Claude: Settings → Privacy → Export data. You'll get one zip, or several `conversations-*.zip` parts.
+
+**3. Make a free database and key** in [MongoDB Atlas](https://cloud.mongodb.com):
+- Create a free **M0** cluster.
+- *Database Access*: add a user with `readWrite` on the `chatvault` database only.
+- *Network Access*: add **your current IP** (not `0.0.0.0/0`).
+- *Connect → Drivers*: copy the connection string.
+- *AI Model APIs → Model API Keys*: create a key (it starts with `al-`).
+
+**4. Run setup.** It asks for the connection string and key (hidden as you type), saves them to
+`~/.config/chatvault/.env` (readable only by you), and tests both:
+
+```bash
+chatvault init
+```
+
+**5. Ingest and search:**
+
+```bash
+chatvault ingest ~/Downloads/chatgpt-export.zip ~/Downloads/claude-export/ --dry-run   # free preview
+chatvault ingest ~/Downloads/chatgpt-export.zip ~/Downloads/claude-export/
+chatvault search "that recipe i adapted for the air fryer"
+```
+
+Add new exports any time: re-running `ingest` only sends chats that are new or changed.
+
+**Trouble?**
+- *"SSL handshake failed" / timeouts:* your IP changed. Add the new one in Atlas → Network Access.
+- *Search finds nothing right after the first ingest:* Atlas needs a minute to build the
+  search index.
 
 ### Commands
 
 | Command | What it does |
 |---|---|
+| `chatvault init` | One-time setup: saves your keys privately and tests them. |
 | `chatvault extract EXPORT --out chats.jsonl` | Cleans an export into one JSON line per chat. Offline: nothing is sent anywhere. |
 | `chatvault ingest EXPORT [EXPORT ...]` | Cuts chats into pieces, turns them into vectors, stores them in Atlas. Skips unchanged chats. |
 | `chatvault ingest ... --dry-run` | Counts chats, pieces and tokens without calling any API. |
@@ -76,6 +112,7 @@ cp .env.example .env        # then fill in the two keys (steps 2 and 3 below)
 | `search --fast` | Skips the reranker (about 0.6 s quicker, a little less accurate). |
 | `search --all` | Shows the closest chats even when none is a confident match. |
 | `search --source claude` | Searches only Claude (or `chatgpt`) chats. |
+| `search --json` | JSON output for scripts and AI tools (`[]` when nothing matches). |
 
 ## How it works
 
@@ -168,7 +205,8 @@ Your chats are personal. Here's exactly where the text goes:
   with your Atlas account.
 - **Nothing else.** No telemetry. `extract` and `ingest --dry-run` send nothing at all.
 
-`.gitignore` blocks `.env`, exports, `*.jsonl` and `data/`, so your chats and keys stay out of git.
+Your keys live in `~/.config/chatvault/.env` with owner-only permissions (a `.env` in the
+current folder takes priority if present). `.gitignore` blocks `.env`, exports, `*.jsonl` and `data/`, so your chats and keys stay out of git.
 
 ## Cost
 
@@ -181,6 +219,8 @@ On free tiers, a typical personal library costs nothing:
 ## Development
 
 ```bash
+git clone https://github.com/abhishek-7714/chatvault && cd chatvault
+uv sync
 uv run pytest        # every test uses made-up chats; no network
 uv run ruff check .
 ```

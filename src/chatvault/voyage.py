@@ -31,7 +31,7 @@ class VoyageError(RuntimeError):
 def api_key() -> str:
     key = os.environ.get("VOYAGE_API_KEY")
     if not key:
-        raise VoyageError("VOYAGE_API_KEY is not set (put it in .env)")
+        raise VoyageError("VOYAGE_API_KEY is not set: run `chatvault init` (or put it in .env)")
     return key
 
 

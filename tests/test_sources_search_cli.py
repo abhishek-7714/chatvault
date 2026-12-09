@@ -191,3 +191,40 @@ def test_confident_cutoff_returns_nothing_for_weak_best_match():
     assert confident(strong, 0.43) == strong
     assert confident(weak, 0.43) == [] and confident(weak, None) == weak
     assert abs(atlas_to_cosine(0.715) - 0.43) < 1e-9
+
+
+def test_init_config_is_private_and_picks_voyage_endpoint(tmp_path):
+    import stat
+
+    from chatvault.cli import config_lines, write_private
+    atlas = config_lines("mongodb+srv://u:p@c.example.net/", "al-test")
+    assert "VOYAGE_API_URL=https://ai.mongodb.com/v1" in atlas and "MONGODB_DB=chatvault" in atlas
+    assert not any(x.startswith("VOYAGE_API_URL") for x in config_lines("mongodb://x", "pa-test"))
+    f = tmp_path / "deep" / ".env"
+    write_private(f, atlas)
+    assert stat.S_IMODE(f.stat().st_mode) == 0o600 and "al-test" in f.read_text()
+
+
+def test_init_refuses_to_overwrite_without_force(tmp_path, monkeypatch, capsys):
+    from chatvault.cli import main
+    cfg = tmp_path / ".env"
+    cfg.write_text("MONGODB_URI=keep\n")
+    monkeypatch.setenv("CHATVAULT_CONFIG", str(cfg))
+    assert main(["init"]) == 1 and cfg.read_text() == "MONGODB_URI=keep\n"
+    assert "--force" in capsys.readouterr().out
+
+
+def test_search_json_output(monkeypatch, capsys):
+    import json as _json
+    from datetime import UTC, datetime
+
+    from chatvault import cli, search
+    hit = search.ChatHit("claude:k1", "Kite tails", "claude", datetime(2025, 3, 1, tzinfo=UTC),
+                         0.9, ["p1", "p2", "p3", "p4"])
+    monkeypatch.setattr(search, "search", lambda *a, **k: [hit])
+    monkeypatch.setattr("chatvault.store.connect_db", lambda **k: {"pieces": None})
+    monkeypatch.setattr("chatvault.voyage.VoyageEmbedder", lambda **k: None)
+    args = cli.build_parser().parse_args(["search", "kite", "--json", "--fast"])
+    assert cli.cmd_search(args) == 0
+    out = _json.loads(capsys.readouterr().out)
+    assert out[0]["title"] == "Kite tails" and out[0]["date"] == "2025-03-01" and len(out[0]["pieces"]) == 3

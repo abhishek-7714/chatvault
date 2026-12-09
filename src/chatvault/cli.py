@@ -1,5 +1,6 @@
 """chatvault command line.
 
+    chatvault init                                 # one-time setup: keys -> ~/.config/chatvault/.env
     chatvault extract EXPORT --out chats.jsonl     # offline clean-up, nothing is sent anywhere
     chatvault ingest EXPORT [EXPORT ...]           # pieces -> vectors -> MongoDB Atlas
     chatvault ingest EXPORT --dry-run              # count what would be sent; no API calls
@@ -9,6 +10,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
 import time
 from collections import Counter
@@ -16,6 +19,71 @@ from pathlib import Path
 
 from chatvault import sources
 from chatvault.ingest import DEFAULT_STRATEGY, ingest, load_env
+
+
+def config_path() -> Path:
+    """Where ``chatvault init`` keeps settings (override with CHATVAULT_CONFIG)."""
+    return Path(os.environ.get("CHATVAULT_CONFIG", Path.home() / ".config" / "chatvault" / ".env"))
+
+
+def config_lines(mongodb_uri: str, voyage_key: str, db_name: str = "chatvault") -> list[str]:
+    """Settings file contents. Atlas-made Voyage keys (al-...) use MongoDB's endpoint."""
+    lines = ["# chatvault settings (keep private)", f"MONGODB_URI={mongodb_uri}",
+             f"MONGODB_DB={db_name}", f"VOYAGE_API_KEY={voyage_key}"]
+    if voyage_key.startswith("al-"):
+        lines.append("VOYAGE_API_URL=https://ai.mongodb.com/v1")
+    return lines
+
+
+def write_private(path: Path, lines: list[str]) -> None:
+    """Write a file only the current user can read (0600), creating folders as needed."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(path, 0o600)
+
+
+def cmd_init(args) -> int:
+    from getpass import getpass
+
+    path = config_path()
+    if path.exists() and not args.force:
+        print(f"Settings already exist at {path}. Use --force to replace them.")
+        return 1
+    print("chatvault setup. Typing is hidden; nothing is printed or sent anywhere but a test call.\n"
+          "1) MongoDB Atlas connection string (Atlas > Connect > Drivers),\n"
+          "   e.g. mongodb+srv://USER:PASSWORD@cluster0.xxxxx.mongodb.net/")
+    uri = getpass("   MONGODB_URI: ").strip()
+    print("2) Voyage key: Atlas > AI Model APIs > Model API Keys (al-...), or dashboard.voyageai.com (pa-...)")
+    key = getpass("   VOYAGE_API_KEY: ").strip()
+    if not uri.startswith("mongodb") or not key:
+        print("That doesn't look right: the connection string starts with mongodb+srv://")
+        return 2
+    write_private(path, config_lines(uri, key))
+    for k, v in (("MONGODB_URI", uri), ("VOYAGE_API_KEY", key)):
+        os.environ[k] = v
+    if key.startswith("al-"):
+        os.environ["VOYAGE_API_URL"] = "https://ai.mongodb.com/v1"
+    print(f"\nSaved to {path} (readable only by you). Testing…")
+    ok = True
+    try:
+        from chatvault import store
+        store.connect_db().client.admin.command("ping")
+        print("   MongoDB Atlas: connected")
+    except Exception as e:  # noqa: BLE001 - show any connection problem plainly
+        ok = False
+        print(f"   MongoDB Atlas: FAILED ({e.__class__.__name__}). Is your IP on the Atlas access list?")
+    try:
+        from chatvault import voyage
+        voyage.VoyageEmbedder(input_type="query", retries=1)(["connection test"])
+        print("   Voyage: working")
+    except Exception as e:  # noqa: BLE001
+        ok = False
+        print(f"   Voyage: FAILED ({e.__class__.__name__}). Check the key.")
+    if ok:
+        print("\nAll set. Next: chatvault ingest ~/Downloads/<your-export>.zip")
+    return 0 if ok else 2
 
 
 def cmd_extract(args) -> int:
@@ -61,6 +129,13 @@ def cmd_search(args) -> int:
         None if args.fast else voyage.VoyageReranker(), limit=args.limit, source=args.source,
         cutoff=None if args.all else "auto",
     )
+    if args.json:
+        print(json.dumps([{"rank": i, "conversation_id": h.conversation_id, "title": h.title,
+                           "source": h.source,
+                           "date": h.started.date().isoformat() if h.started else None,
+                           "score": round(h.score, 4), "pieces": h.pieces[:3]}
+                          for i, h in enumerate(hits, 1)], ensure_ascii=False, indent=2))
+        return 0
     if not hits:
         print("Nothing in your chats looks like a confident match for that.\n"
               "(Use --all to see the closest chats anyway.)")
@@ -84,6 +159,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="chatvault", description="Search your AI chat history.")
     sub = p.add_subparsers(dest="command", required=True)
 
+    n = sub.add_parser("init", help="one-time setup: save your keys and test them")
+    n.add_argument("--force", action="store_true", help="replace existing settings")
+    n.set_defaults(fn=cmd_init)
+
     e = sub.add_parser("extract", help="export -> clean .jsonl (offline)")
     e.add_argument("export", type=Path)
     e.add_argument("--out", type=Path, required=True)
@@ -105,13 +184,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--all", action="store_true",
                    help="show the closest chats even when none is a confident match")
     s.add_argument("--snippet", type=int, default=160, help="characters of preview text")
+    s.add_argument("--json", action="store_true",
+                   help="machine-readable output ([] when nothing matches); for scripts and AI tools")
     s.add_argument("--model", default=DEFAULT_MODEL)
     s.set_defaults(fn=cmd_search)
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
-    load_env()
+    load_env()  # ./.env first (wins), then the settings `chatvault init` saved
+    load_env(config_path())
     args = build_parser().parse_args(argv)
     try:
         return args.fn(args)
